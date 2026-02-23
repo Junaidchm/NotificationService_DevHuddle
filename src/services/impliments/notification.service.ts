@@ -1,5 +1,7 @@
+import { INotificationRepository } from "../../repository/interface/INotificationRepository";
 import logger from "../../utils/logger.util";
 import { INotificationService } from "../interfaces/INotificationService";
+import { NotificationWithDetails } from "../../types/common.types";
 
 export class NotificationService implements INotificationService {
   constructor(private _notificationRepository: INotificationRepository) {}
@@ -18,9 +20,9 @@ export class NotificationService implements INotificationService {
       logger.info(
         `Follow notification created for user ${recipientId} by ${issuerId}`
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       logger.error("Error in notification service - createFollowNotification", {
-        error: error.message,
+        error: (error as Error).message,
         issuerId,
         recipientId,
       });
@@ -40,9 +42,9 @@ export class NotificationService implements INotificationService {
       logger.info(
         `Follow notification deleted for user ${recipientId} by ${issuerId}`
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       logger.error("Error in notification service - deleteFollowNotification", {
-        error: error.message,
+        error: (error as Error).message,
         issuerId,
         recipientId,
       });
@@ -53,20 +55,31 @@ export class NotificationService implements INotificationService {
   async createLikeNotification(
     issuerId: string,
     recipientId: string,
-    postId: string,
-    version: number
+    entityId: string,
+    entityType: "POST" | "COMMENT",
+    version: number,
+    contextId?: string,
+    metadata?: any
   ): Promise<void> {
     try {
-      //   await this._notificationRepository.createLikeNotification(issuerId, recipientId, postId, version);
-      logger.info(
-        `Like notification created for user ${recipientId} by ${issuerId} on post ${postId}`
-      );
-    } catch (error: any) {
-      logger.error("Error in notification service - createLikeNotification", {
-        error: error.message,
+      await this._notificationRepository.createLikeNotification(
         issuerId,
         recipientId,
-        postId,
+        entityId,
+        entityType,
+        version,
+        contextId,
+        metadata
+      );
+      logger.info(
+        `Like notification created for user ${recipientId} by ${issuerId} on ${entityType} ${entityId}`
+      );
+    } catch (error: unknown) {
+      logger.error("Error in notification service - createLikeNotification", {
+        error: (error as Error).message,
+        issuerId,
+        recipientId,
+        entityId,
       });
       throw error;
     }
@@ -75,19 +88,27 @@ export class NotificationService implements INotificationService {
   async deleteLikeNotification(
     issuerId: string,
     recipientId: string,
-    postId: string
+    entityId: string,
+    entityType: "POST" | "COMMENT",
+    version: number
   ): Promise<void> {
     try {
-      //   await this._notificationRepository.deleteLikeNotification(issuerId, recipientId, postId);
-      logger.info(
-        `Like notification deleted for user ${recipientId} by ${issuerId} on post ${postId}`
-      );
-    } catch (error: any) {
-      logger.error("Error in notification service - deleteLikeNotification", {
-        error: error.message,
+      await this._notificationRepository.deleteLikeNotification(
         issuerId,
         recipientId,
-        postId,
+        entityId,
+        entityType,
+        version
+      );
+      logger.info(
+        `Like notification deleted for user ${recipientId} by ${issuerId} on ${entityType} ${entityId}`
+      );
+    } catch (error: unknown) {
+      logger.error("Error in notification service - deleteLikeNotification", {
+        error: (error as Error).message,
+        issuerId,
+        recipientId,
+        entityId,
       });
       throw error;
     }
@@ -98,18 +119,26 @@ export class NotificationService implements INotificationService {
     recipientId: string,
     postId: string,
     commentId: string,
-    content: string
+    notificationType: "POST" | "COMMENT",
+    version: number
   ): Promise<void> {
     try {
-      //   await this._notificationRepository.createCommentNotification(issuerId, recipientId, postId, commentId, content);
+      await this._notificationRepository.createCommentNotification(
+        issuerId,
+        recipientId,
+        postId,
+        commentId,
+        notificationType,
+        version
+      );
       logger.info(
         `Comment notification created for user ${recipientId} by ${issuerId} on post ${postId}`
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       logger.error(
         "Error in notification service - createCommentNotification",
         {
-          error: error.message,
+          error: (error as Error).message,
           issuerId,
           recipientId,
           postId,
@@ -125,7 +154,7 @@ export class NotificationService implements INotificationService {
     limit: number,
     offset: number
   ): Promise<{
-    notifications: any[];
+    notifications: NotificationWithDetails[];
     total: number;
     hasMore: boolean;
   }> {
@@ -135,9 +164,9 @@ export class NotificationService implements INotificationService {
         limit,
         offset
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       logger.error("Error in notification service - getNotifications", {
-        error: error.message,
+        error: (error as Error).message,
         recipientId,
       });
       throw error;
@@ -153,9 +182,9 @@ export class NotificationService implements INotificationService {
       logger.info(
         `Notification ${notificationId} marked as read for user ${recipientId}`
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       logger.error("Error in notification service - markAsRead", {
-        error: error.message,
+        error: (error as Error).message,
         notificationId,
         recipientId,
       });
@@ -175,9 +204,9 @@ export class NotificationService implements INotificationService {
       logger.info(
         `Notification ${notificationId} deleted for user ${recipientId}`
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       logger.error("Error in notification service - deleteNotification", {
-        error: error.message,
+        error: (error as Error).message,
         notificationId,
         recipientId,
       });
@@ -188,9 +217,9 @@ export class NotificationService implements INotificationService {
   async getUnreadCount(recipientId: string): Promise<number> {
     try {
       return await this._notificationRepository.getUnreadCount(recipientId);
-    } catch (error: any) {
+    } catch (error: unknown) {
       logger.error("Error in notification service - getUnreadCount", {
-        error: error.message,
+        error: (error as Error).message,
         recipientId,
       });
       throw error;
@@ -201,10 +230,55 @@ export class NotificationService implements INotificationService {
     try {
       await this._notificationRepository.markAllAsRead(recipientId);
       logger.info(`All notifications marked as read for user ${recipientId}`);
-    } catch (error: any) {
+    } catch (error: unknown) {
       logger.error("Error in notification service - markAllAsRead", {
-        error: error.message,
+        error: (error as Error).message,
         recipientId,
+      });
+      throw error;
+    }
+  }
+
+  async restoreNotification(notificationId: string, recipientId: string): Promise<void> {
+    try {
+      await this._notificationRepository.restoreNotification(notificationId, recipientId);
+      logger.info(`Notification ${notificationId} restored for user ${recipientId}`);
+    } catch (error: unknown) {
+      logger.error("Error in notification service - restoreNotification", {
+        error: (error as Error).message,
+        notificationId,
+        recipientId,
+      });
+      throw error;
+    }
+  }
+
+  async createChatNotification(
+    senderId: string,
+    recipientId: string,
+    conversationId: string,
+    messageId: string,
+    content: string,
+    version: number
+  ): Promise<void> {
+    try {
+      await this._notificationRepository.createChatNotification(
+        senderId,
+        recipientId,
+        conversationId,
+        messageId,
+        content,
+        version
+      );
+      logger.info(
+        `Chat notification created for user ${recipientId} by ${senderId} in conversation ${conversationId}`
+      );
+    } catch (error: unknown) {
+      logger.error("Error in notification service - createChatNotification", {
+        error: (error as Error).message,
+        senderId,
+        recipientId,
+        conversationId,
       });
       throw error;
     }

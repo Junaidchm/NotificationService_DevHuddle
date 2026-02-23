@@ -8,6 +8,9 @@ import notificationRoutes from "./routes/notification.routes";
 import dlqRoutes from "./routes/dlq.routes";
 import { WebSocketService } from "./utils/websocket.util";
 import { startDLQConsumer } from "./consumers/dlq.consumers";
+import { startEngagementConsumer } from "./consumers/engagement.consumer";
+import { startChatConsumer } from "./consumers/chat.consumer";
+import { startUserConsumer } from "./consumers/user.consumer";
 
 const app: Express = express();
 const server = createServer(app);
@@ -50,9 +53,12 @@ app.get("/health", (req: Request, res: Response) => {
   });
 });
 
-// Routes
-app.use("/notifications", notificationRoutes);
-app.use("/admin/dlq", dlqRoutes);
+// API routes (API Gateway keeps /api/v1 prefix for notifications)
+// So service receives: /api/v1/notifications/*
+
+// Notification routes: receives /api/v1/notifications/* from gateway
+app.use(`/notifications`, notificationRoutes);
+app.use(`/admin/dlq`, dlqRoutes);
 
 // Error handling middleware
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
@@ -75,9 +81,9 @@ const startServer = async () => {
 
     // Start Kafka consumers and pass WebSocket service instance
     await startFollowConsumer(wsService);
-    // await startLikeConsumer(wsService);
-    // await startCommentConsumer(wsService);
-    // await startDLQConsumer(); // DLQ might not need wsService
+    await startEngagementConsumer(wsService);
+    await startChatConsumer(wsService);
+    await startUserConsumer(wsService);
     logger.info("All Kafka consumers started");
 
     // Start HTTP server
@@ -86,8 +92,8 @@ const startServer = async () => {
       logger.info(`Notification service running on port ${PORT}`);
       logger.info(`WebSocket server running on ws://localhost:${PORT}`);
     });
-  } catch (error) {
-    logger.error("Failed to start notification server:", error);
+  } catch (error: unknown) {
+    logger.error("Failed to start notification server:", { error: (error as Error).message });
     process.exit(1);
   }
 };

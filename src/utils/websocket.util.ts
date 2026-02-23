@@ -9,40 +9,59 @@ interface AuthenticatedWebSocket extends WebSocket {
   isAlive?: boolean;
 }
 
+// Configuration constants
+const MAX_CONNECTIONS_PER_USER = 5;
+const HEARTBEAT_INTERVAL = 30000;
+const WEBSOCKET_PATH = '/notifications';
+const AUTH_TIMEOUT = 5000; // 5 seconds
+
 export class WebSocketService {
   private wss: Server;
   private connections: Map<string, Set<AuthenticatedWebSocket>> = new Map();
+  private pendingConnections: Map<AuthenticatedWebSocket, NodeJS.Timeout> = new Map(); 
 
-  constructor(server: HttpServer) {
+    constructor(server: HttpServer) {
     this.wss = new Server({
-      server
+      server,
+      path: WEBSOCKET_PATH,
+      verifyClient: (info, cb) => {
+        // TRUST THE GATEWAY
+        const req = info.req as any;
+        const userId = req.headers['x-user-id'];
+
+        if (!userId) {
+          logger.warn("[WebSocket] Connection rejected: Missing x-user-id header");
+          cb(false, 401, 'Unauthorized');
+          return;
+        }
+
+        req.userId = userId;
+        cb(true);
+      }
     });
 
     this.setupWebSocket();
     this.startHeartbeat();
+    this.setupGracefulShutdown();
   }
+
 
   private setupWebSocket(): void {
     this.wss.on("connection", async (ws: AuthenticatedWebSocket, req: any) => {
-      let userId: string;
-      try {
-        const authHeader: string | undefined = req.headers.authorization;
-        if (!authHeader || !authHeader.startsWith("Bearer ")) {
-          throw new Error("No authorization token provided");
-        }
-        const token = authHeader.split(" ")[1];
-        const decoded = jwt.verify(
-          token,
-          process.env.ACCESS_TOKEN_SECRET as string
-        ) as { id: string };
-        userId = decoded.id;
-      } catch (error: any) {
-        logger.warn("WebSocket connection rejected: Invalid token", { error: error.message });
+      // Get userId from request (verified by Gateway)
+      const userId = req.userId;
+
+      if (!userId) {
+        logger.error("[WebSocket] Connection has no userId after verifyClient");
         ws.close(4001, "Unauthorized");
         return;
       }
 
-      logger.info(`WebSocket connection established for user ${userId}`);
+      logger.info(`[WebSocket] Connection established for user ${userId}`);
+
+      // Initialize authenticated connection immediately
+      ws.userId = userId;
+      ws.isAlive = true;
 
       // Add to connections map
       if (!this.connections.has(userId)) {
@@ -50,24 +69,42 @@ export class WebSocketService {
       }
       this.connections.get(userId)!.add(ws);
 
-      ws.userId = userId;
-      ws.isAlive = true;
-
-      logger.info(
-        `WebSocket connected for user ${userId}. Total connections: ${this.connections.size}`
-      );
+      // Send auth success immediately
+      ws.send(JSON.stringify({
+        type: "auth_success"
+      }));
 
       // Send initial unread count
-      const cacheKey = `notifications:unread:${userId}`;
-      const unreadCount = await redisClient.get(cacheKey);
+      try {
+        const cacheKey = `notifications:unread:${userId}`;
+        const unreadCount = await redisClient.get(cacheKey);
+        const count = parseInt(unreadCount || "0", 10);
 
-      console.log('this is the user unread count socket conection  ----------------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^->' , unreadCount)
-      ws.send(
-        JSON.stringify({
-          type: "unread_count",
-          data: { unreadCount: parseInt(unreadCount || "0", 10) },
-        })
-      );
+        logger.info(`Sending initial unread count to user ${userId}`, { unreadCount: count });
+
+        ws.send(
+          JSON.stringify({
+            type: "unread_count",
+            data: { unreadCount: count },
+          })
+        );
+      } catch (error: any) {
+        logger.error(`Failed to send initial unread count to user ${userId}`, {
+          error: error.message
+        });
+      }
+
+      // Handle messages
+      ws.on('message', (data) => {
+        try {
+          const message = JSON.parse(data.toString());
+          logger.debug(`Received message from user ${userId}`, { message });
+        } catch (error: any) {
+          logger.warn(`Failed to parse message from user ${userId}`, {
+            error: error.message
+          });
+        }
+      });
 
       // Handle ping/pong for keep-alive
       ws.on("pong", () => {
@@ -75,20 +112,35 @@ export class WebSocketService {
       });
 
       ws.on("close", () => {
-        if (userId && this.connections.has(userId)) {
-          this.connections.get(userId)!.delete(ws);
-          if (this.connections.get(userId)!.size === 0) {
-            this.connections.delete(userId);
+        // Clear auth timeout if still pending
+        const authTimeout = this.pendingConnections.get(ws);
+        if (authTimeout) {
+          clearTimeout(authTimeout);
+          this.pendingConnections.delete(ws);
+        }
+
+        if (ws.userId && this.connections.has(ws.userId)) {
+          const userConnections = this.connections.get(ws.userId);
+          if (userConnections) {
+            userConnections.delete(ws);
+            if (userConnections.size === 0) {
+              this.connections.delete(ws.userId);
+            }
           }
         }
-        logger.info(
-          `WebSocket disconnected for user ${userId}. Remaining connections: ${this.connections.size}`
-        );
+        
+        logger.info(`WebSocket disconnected`, {
+          userId: ws.userId || "unauthenticated",
+          remainingConnections: this.connections.size,
+          userConnections: ws.userId ? this.connections.get(ws.userId)?.size || 0 : 0
+        });
       });
 
       ws.on("error", (error) => {
-        logger.error(`WebSocket error for user ${userId}`, {
+        logger.error(`WebSocket error`, {
           error: error.message,
+          userId: ws.userId || "unauthenticated",
+          stack: error.stack
         });
       });
     });
@@ -113,6 +165,57 @@ export class WebSocketService {
       clearInterval(interval);
     });
   }
+  
+  /**
+   * Setup graceful shutdown
+   */
+  private setupGracefulShutdown(): void {
+    const shutdown = () => {
+      logger.info("Shutting down WebSocket server gracefully");
+      
+      this.wss.clients.forEach((ws: AuthenticatedWebSocket) => {
+        ws.close(1001, "Server shutting down");
+      });
+
+      this.wss.close(() => {
+        logger.info("WebSocket server closed");
+        process.exit(0);
+      });
+    };
+
+    process.on("SIGTERM", shutdown);
+    process.on("SIGINT", shutdown);
+  }
+
+
+  /**
+   * Convert BigInt values to strings for JSON serialization
+   */
+  private serializeBigInt(obj: any): any {
+    if (obj === null || obj === undefined) {
+      return obj;
+    }
+
+    if (typeof obj === "bigint") {
+      return obj.toString();
+    }
+
+    if (Array.isArray(obj)) {
+      return obj.map((item) => this.serializeBigInt(item));
+    }
+
+    if (typeof obj === "object") {
+      const serialized: any = {};
+      for (const key in obj) {
+        if (Object.prototype.hasOwnProperty.call(obj, key)) {
+          serialized[key] = this.serializeBigInt(obj[key]);
+        }
+      }
+      return serialized;
+    }
+
+    return obj;
+  }
 
   /**
    * Broadcast notification to a specific user
@@ -130,9 +233,12 @@ export class WebSocketService {
         return;
       }
      
+      // ✅ FIX: Convert BigInt values to strings before JSON serialization
+      const serializedNotification = this.serializeBigInt(notification);
+     
       const message = JSON.stringify({
         type: "new_notification",
-        data: notification,
+        data: serializedNotification,
       });
 
       let sentCount = 0;
