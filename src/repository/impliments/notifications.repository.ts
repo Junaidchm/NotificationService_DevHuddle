@@ -127,19 +127,22 @@ export class NotificationsRepository
     recipientId: string,
     postId: string,
     commentId: string,
-    notificationType: "POST" | "COMMENT" | "PROJECT",
+    notificationType: "POST" | "COMMENT" | "PROJECT" | "PROJECT_COMMENT",
     version: number
   ): Promise<void> {
+    const entityType = notificationType === "POST" ? EntityType.POST : notificationType === "PROJECT" ? EntityType.PROJECT : (notificationType === "PROJECT_COMMENT" ? EntityType.COMMENT : EntityType.COMMENT);
+    const metadataKey = (notificationType === "PROJECT" || notificationType === "PROJECT_COMMENT") ? "projectId" : "postId";
+
     await this._createOrUpdateNotification(
       NotificationType.COMMENT,
-      notificationType === "POST" ? EntityType.POST : notificationType === "PROJECT" ? EntityType.PROJECT : EntityType.COMMENT,
+      entityType,
       commentId, // Entity ID is the commentId
       issuerId,
       recipientId,
       version,
-      this._getActionVerbFromNotification(NotificationType.COMMENT, notificationType === "POST" ? EntityType.POST : notificationType === "PROJECT" ? EntityType.PROJECT : EntityType.COMMENT),
+      this._getActionVerbFromNotification(NotificationType.COMMENT, entityType),
       postId, // contextId is the postId/projectId
-      { [notificationType === "PROJECT" ? "projectId" : "postId"]: postId, commentId } // metadata for redirection
+      { [metadataKey]: postId, commentId } // metadata for redirection
     );
   }
 
@@ -235,6 +238,28 @@ export class NotificationsRepository
       "sent you a message",
       conversationId,
       { conversationId, content }
+    );
+  }
+
+  /**
+   * Create group added notification
+   */
+  async createGroupAddedNotification(
+    issuerId: string,
+    recipientId: string,
+    conversationId: string,
+    version: number
+  ): Promise<void> {
+    await this._createOrUpdateNotification(
+      NotificationType.CHAT_MESSAGE,
+      EntityType.MESSAGE,
+      conversationId, // Use conversationId as entityId for group addition
+      issuerId,
+      recipientId,
+      version,
+      "added you to a group",
+      conversationId,
+      { conversationId, action: 'group_added' }
     );
   }
 
@@ -605,7 +630,8 @@ export class NotificationsRepository
           const actionVerb = this._getActionVerbFromNotification(
             n.notificationObject.type,
             n.notificationObject.entityType,
-            n.notificationObject.contextId // contextId indicates if it's a reply
+            n.notificationObject.contextId,
+            n.notificationObject.metadata
           );
           
           // Regenerate summary text with actual actor names
@@ -1436,7 +1462,8 @@ export class NotificationsRepository
   private _getActionVerbFromNotification(
     type: NotificationType,
     entityType: EntityType,
-    contextId?: string | null
+    contextId?: string | null,
+    metadata?: any
   ): string {
     switch (type) {
       case NotificationType.LIKE:
@@ -1455,6 +1482,8 @@ export class NotificationsRepository
           return "replied to your comment";
         } else if (entityType === EntityType.POST) {
           return "commented on your post";
+        } else if (entityType === EntityType.PROJECT) {
+          return "commented on your project";
         } else {
           return "commented on";
         }
@@ -1469,6 +1498,9 @@ export class NotificationsRepository
         return "sent you a post";
 
       case NotificationType.CHAT_MESSAGE:
+        if (metadata?.action === 'group_added') {
+          return "added you to a group";
+        }
         return "sent you a message";
         
       case NotificationType.SHARE:
@@ -1482,10 +1514,123 @@ export class NotificationsRepository
         
       case NotificationType.ROOM_REMINDER:
         return "reminder";
+
+      case NotificationType.HUB_JOIN_REQUEST:
+        return "requested to join your hub";
+
+      case NotificationType.HUB_JOIN_APPROVED:
+        return "approved your request to join the hub";
+
+      case NotificationType.HUB_JOIN_REJECTED:
+        return "rejected your request to join the hub";
+
+      case NotificationType.CONTENT_HIDDEN:
+        return "hidden"; // This will be handled specifically in the summary if needed
         
       default:
         return "interacted with your content";
     }
+  }
+
+  async createHubJoinRequestNotification(
+    requesterId: string,
+    recipientId: string,
+    hubId: string,
+    requestId: string,
+    version: number
+  ): Promise<void> {
+    await this._createOrUpdateNotification(
+      NotificationType.HUB_JOIN_REQUEST,
+      EntityType.HUB,
+      hubId,
+      requesterId,
+      recipientId,
+      version,
+      "requested to join your hub",
+      requestId,
+      { hubId, requestId }
+    );
+  }
+
+  async createHubJoinApprovedNotification(
+    adminId: string,
+    recipientId: string,
+    hubId: string,
+    requestId: string,
+    version: number
+  ): Promise<void> {
+    await this._createOrUpdateNotification(
+      NotificationType.HUB_JOIN_APPROVED,
+      EntityType.HUB,
+      hubId,
+      adminId,
+      recipientId,
+      version,
+      "approved your request to join the hub",
+      requestId,
+      { hubId, requestId }
+    );
+  }
+
+  async createHubJoinRejectedNotification(
+    adminId: string,
+    recipientId: string,
+    hubId: string,
+    requestId: string,
+    version: number
+  ): Promise<void> {
+    await this._createOrUpdateNotification(
+      NotificationType.HUB_JOIN_REJECTED,
+      EntityType.HUB,
+      hubId,
+      adminId,
+      recipientId,
+      version,
+      "rejected your request to join the hub",
+      requestId,
+      { hubId, requestId }
+    );
+  }
+
+  async createEnforcedNotification(
+    adminId: string,
+    recipientId: string,
+    entityId: string,
+    entityType: "POST" | "COMMENT" | "PROJECT" | "HUB" | "MESSAGE" | "CONVERSATION" | "USER",
+    action: "HIDE" | "UNHIDE" | "DELETE" | "BAN" | "SUSPEND" | "WARN",
+    reason: string,
+    version: number
+  ): Promise<void> {
+    const isHub = entityType === "HUB" || entityType === "CONVERSATION";
+    const contentLabel = isHub ? "hub" : entityType.toLowerCase();
+    const actionVerb = action === "HIDE" ? `hid your ${contentLabel}` 
+                     : action === "DELETE" ? `deleted your ${contentLabel}`
+                     : action === "BAN" ? "banned your account"
+                     : action === "SUSPEND" ? (isHub ? "suspended your hub" : "suspended your account")
+                     : `restored your ${contentLabel}`;
+    
+    // Use a composite entityId so each unique action creates its OWN notification record.
+    const compositeEntityId = `${entityId}::${action}`;
+    
+    let dbEntityType: EntityType;
+    if (entityType === "POST") dbEntityType = EntityType.POST;
+    else if (entityType === "PROJECT") dbEntityType = EntityType.PROJECT;
+    else if (entityType === "HUB" || entityType === "CONVERSATION") dbEntityType = EntityType.HUB;
+    else if (entityType === "MESSAGE") dbEntityType = EntityType.MESSAGE;
+    else if (entityType === "USER") dbEntityType = EntityType.USER;
+    else dbEntityType = EntityType.COMMENT;
+
+    await this._createOrUpdateNotification(
+      NotificationType.CONTENT_HIDDEN,
+      dbEntityType,
+      compositeEntityId,
+      adminId, // Admin is the actor
+      recipientId,
+      version,
+      actionVerb,
+      entityId, // contextId = real entity ID so frontend can navigate
+      { action, reason, entityType }
+    );
   }
 
   async deleteUserNotifications(userId: string): Promise<void> {

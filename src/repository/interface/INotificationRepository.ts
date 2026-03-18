@@ -131,4 +131,47 @@ export interface INotificationRepository {
 
   // Cleanup
   deleteUserNotifications(userId: string): Promise<void>;
+
+  // Hub Join Requests
+  createHubJoinRequestNotification(
+    requesterId: string,
+    recipientId: string,
+    hubId: string,
+    requestId: string,
+    version: number
+  ): Promise<void>;
+
+  createHubJoinApprovedNotification(
+    adminId: string,
+    recipientId: string,
+    hubId: string,
+    requestId: string,
+    version: number
+  ): Promise<void>;
+
+  createHubJoinRejectedNotification(
+    adminId: string,
+    recipientId: string,
+    hubId: string,
+    requestId: string,
+    version: number
+  ): Promise<void>;
+
+  createEnforcedNotification(
+    adminId: string,
+    recipientId: string,
+    entityId: string,
+    entityType: "POST" | "COMMENT" | "PROJECT",
+    action: "HIDE" | "UNHIDE",
+    reason: string,
+    version: number
+  ): Promise<void>;
+  
+  // Group notifications
+  createGroupAddedNotification(
+    issuerId: string,
+    recipientId: string,
+    conversationId: string,
+    version: number
+  ): Promise<void>;
 }

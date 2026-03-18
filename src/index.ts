@@ -11,6 +11,7 @@ import { startDLQConsumer } from "./consumers/dlq.consumers";
 import { startEngagementConsumer } from "./consumers/engagement.consumer";
 import { startChatConsumer } from "./consumers/chat.consumer";
 import { startUserConsumer } from "./consumers/user.consumer";
+import { startAdminConsumer } from "./consumers/admin.consumer";
 
 const app: Express = express();
 const server = createServer(app);
@@ -45,7 +46,9 @@ app.use(express.urlencoded({ extended: true }));
 // });
 
 // Health check route
-app.get("/health", (req: Request, res: Response) => {
+app.get("/", (req: Request, res: Response) => {
+  console.log(`>>> NOTIFICATION_BUILD_V14 <<<`);
+  console.log(`NOTIFICATION_INBOUND: ${req.method} ${req.url}`);
   res.status(HttpStatus.OK).json({
     status: "Notification service is running",
     timestamp: new Date().toISOString(),
@@ -57,7 +60,7 @@ app.get("/health", (req: Request, res: Response) => {
 // So service receives: /api/v1/notifications/*
 
 // Notification routes: receives /api/v1/notifications/* from gateway
-app.use(`/notifications`, notificationRoutes);
+app.use(["/api/v1/notifications", "/notifications"], notificationRoutes);
 app.use(`/admin/dlq`, dlqRoutes);
 
 // Error handling middleware
@@ -84,6 +87,7 @@ const startServer = async () => {
     await startEngagementConsumer(wsService);
     await startChatConsumer(wsService);
     await startUserConsumer(wsService);
+    await startAdminConsumer(wsService);
     logger.info("All Kafka consumers started");
 
     // Start HTTP server
